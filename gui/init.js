@@ -388,17 +388,27 @@ module.exports = plugin.defineWindow((ctx) => {
       },
       children
     );
-    return ui.row(
-      {
-        key: "tps-root",
-        w: "full",
-        justify: "end",
-        align: "end",
-        // The composer.before slot wrapper adds an 8pt bottom margin; pull the
-        // box back down by that margin plus 1pt so it joins the composer seam.
-        mb: -(SLOT_GAP + SEAM_OVERLAP),
-      },
-      [ui.box({ key: "tps-anchor", mr: RIGHT_INSET }, [box])]
+    if (active.draft) {
+      // The draft route lays the composer out in a centered column, so keep the
+      // tab in flow there. Its wrapper already has a negative bottom margin.
+      return ui.row(
+        { key: "tps-root", w: "full", justify: "end" },
+        [ui.box({ key: "tps-anchor", mr: RIGHT_INSET }, [box])]
+      );
+    }
+    // Session routes: the composer.before wrapper adds an 8pt bottom margin.
+    // A normal slot box grows the dock and lifts the timeline's bottom overlay
+    // (the subagent capsule) off the composer. A pinned box in a zero-height
+    // slot leaves the dock at its wrapper-only height (8pt) and overlays the
+    // composer seam instead.
+    return ui.box(
+      { key: "tps-slot", w: "full", h: 0 },
+      [
+        ui.box(
+          { key: "tps-anchor", pin: { right: RIGHT_INSET, bottom: -(SLOT_GAP + SEAM_OVERLAP) } },
+          [box]
+        ),
+      ]
     );
   }
 
