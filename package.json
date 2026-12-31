@@ -1,0 +1,25 @@
+{
+  "name": "opencode-desktop-tps-meter",
+  "version": "1.0.0",
+  "private": false,
+  "description": "Live tokens-per-second meter on the OpenCode Desktop composer, with a 1-minute average, 30-second chart and project token total.",
+  "license": "MIT",
+  "author": "ginowhis",
+  "homepage": "https://github.com/ginowhis/opencode-desktop-tps-meter#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ginowhis/opencode-desktop-tps-meter.git"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-desktop",
+    "plugin",
+    "tps",
+    "tokens-per-second",
+    "composer",
+    "status-bar"
+  ],
+  "scripts": {
+    "test": "node --test"
+  }
+}
