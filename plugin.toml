@@ -1,6 +1,6 @@
 id = "tps-meter"
 name = "TPS Meter"
-version = "1.0.0"
+version = "1.1.0"
 contract = "1.22"
 entry = "gui/init.js"
 description = "Live tokens per second on the composer's top-right edge with a 1-minute average, 30-second chart and project token total."

@@ -31,6 +31,12 @@ const OPEN_WIDTH = 276;
 const BOX_HEIGHT = 30;
 const SLOT_GAP = 8;
 const SEAM_OVERLAP = 1;
+const HIDDEN_DRAG_HEIGHT = 200;
+const DRAG_THRESHOLD = 24;
+const DRAG_SLOP = 6;
+// Strong ink: white on dark themes, near-black on light themes.
+const WHITE = "text-strong";
+const CLEAR = ui.hex("#00000000");
 
 const LABEL = Object.freeze({ size: 12, weight: 500, color: "text-weak" });
 const VALUE = Object.freeze({ size: 12, weight: 600, tabular: true });
@@ -64,6 +70,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
   let alive = true;
   let active = { sessionId: "", directory: "", draft: false };
+  let hidden = false;
+  let drag = null;
+  let suppressPressUntil = 0;
 
   // Cached session list for the project token total.
   let sessionRows = null;
@@ -208,6 +217,7 @@ module.exports = plugin.defineWindow((ctx) => {
       active.sessionId,
       active.directory,
       open ? 1 : 0,
+      hidden ? 1 : 0,
     ].join("|");
   }
 
@@ -267,15 +277,69 @@ module.exports = plugin.defineWindow((ctx) => {
     // Reconnect notifications are optional.
   }
 
-  function toggleOpen() {
-    open = !open;
+  function persistOpen(value) {
     try {
-      if (openStore && typeof openStore.Set === "function") openStore.Set(open);
+      if (openStore && typeof openStore.Set === "function") openStore.Set(value);
     } catch {
       // A failed save must not block the toggle.
     }
+  }
+
+  function toggleOpen() {
+    if (hidden || Date.now() < suppressPressUntil) return;
+    open = !open;
+    persistOpen(open);
     lastSignature = "";
     refreshNow();
+  }
+
+  function hideMeter() {
+    if (hidden) return;
+    hidden = true;
+    drag = null;
+    lastSignature = "";
+    refreshNow();
+  }
+
+  function showPanel() {
+    if (!hidden) return;
+    hidden = false;
+    drag = null;
+    lastSignature = "";
+    refreshNow();
+  }
+
+  function handleDrag(event) {
+    if (!alive || !event) return;
+    const phase = event.phase;
+    if (phase === "down") {
+      drag = { x: 0, y: 0, fired: false };
+      return;
+    }
+    if (phase === "up") {
+      if (drag && (Math.abs(drag.x) > DRAG_SLOP || Math.abs(drag.y) > DRAG_SLOP)) {
+        suppressPressUntil = Date.now() + 300;
+      }
+      drag = null;
+      return;
+    }
+    if (phase !== "move") return;
+    if (!drag) drag = { x: 0, y: 0, fired: false };
+    drag.x += Number(event.dx) || 0;
+    drag.y += Number(event.dy) || 0;
+    if (Math.abs(drag.x) > DRAG_SLOP || Math.abs(drag.y) > DRAG_SLOP) {
+      suppressPressUntil = Date.now() + 300;
+    }
+    if (drag.fired) return;
+    if (!hidden && drag.y >= DRAG_THRESHOLD) {
+      drag.fired = true;
+      hideMeter();
+      return;
+    }
+    if (hidden && drag.y <= -DRAG_THRESHOLD) {
+      drag.fired = true;
+      showPanel();
+    }
   }
 
   function renderHeader(v, expanded) {
@@ -295,13 +359,14 @@ module.exports = plugin.defineWindow((ctx) => {
         label: `Token speed ${v.rateText} tokens per second. ${expanded ? "Hide" : "Show"} details.`,
         help: `${v.tipRate} · Click to ${expanded ? "hide" : "show"} details`,
         onPress: () => toggleOpen(),
+        onDrag: (event) => handleDrag(event),
       },
       [
         ui.text(`${v.rateText} tok/s`, {
           key: "rate",
           size: 13,
           weight: 600,
-          color: "accent",
+          color: WHITE,
           tabular: true,
           noWrap: true,
         }),
@@ -336,7 +401,7 @@ module.exports = plugin.defineWindow((ctx) => {
         kind: "sparkline",
         w: "full",
         height: 34,
-        series: [{ name: "tok/s", values: chart.values, color: "accent" }],
+        series: [{ name: "tok/s", values: chart.values, color: WHITE }],
         range: [0, Math.max(10, chart.max || 10)],
       }),
     ]);
@@ -344,7 +409,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function renderProjectRow(v, rowsErrorText) {
     let value = v.project ? v.project.value : "…";
-    let color = "status-info";
+    let color = WHITE;
     let help = v.project ? v.project.tip : "Loading project tokens…";
     if (!v.project && rowsErrorText) {
       value = "—";
@@ -367,7 +432,37 @@ module.exports = plugin.defineWindow((ctx) => {
     return ui.col({ key: "body", w: "full", enter: "fade" }, children);
   }
 
+  function pinnedShell(content) {
+    return ui.box(
+      { key: "tps-slot", w: "full", h: 0 },
+      [
+        ui.box(
+          { key: "tps-anchor", pin: { right: RIGHT_INSET, bottom: -(SLOT_GAP + SEAM_OVERLAP) } },
+          [content]
+        ),
+      ]
+    );
+  }
+
   function renderMeter(view) {
+    if (hidden) {
+      // Invisible drag surface at the same spot: drag up to bring the panel back.
+      return pinnedShell(
+        ui.box(
+          {
+            key: "tps-hidden-area",
+            w: OPEN_WIDTH,
+            h: HIDDEN_DRAG_HEIGHT,
+            fill: CLEAR,
+            cursor: "grab",
+            role: "button",
+            label: "TPS Meter is hidden. Drag up to show.",
+            onDrag: (event) => handleDrag(event),
+          },
+          []
+        )
+      );
+    }
     const v = buildSnapshot(Date.now());
     const dark = Boolean(view && view.dark);
     const expanded = open;
@@ -385,6 +480,7 @@ module.exports = plugin.defineWindow((ctx) => {
         shadow: "raised",
         w: expanded ? OPEN_WIDTH : undefined,
         layout: true,
+        onDrag: (event) => handleDrag(event),
       },
       children
     );
@@ -401,15 +497,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // (the subagent capsule) off the composer. A pinned box in a zero-height
     // slot leaves the dock at its wrapper-only height (8pt) and overlays the
     // composer seam instead.
-    return ui.box(
-      { key: "tps-slot", w: "full", h: 0 },
-      [
-        ui.box(
-          { key: "tps-anchor", pin: { right: RIGHT_INSET, bottom: -(SLOT_GAP + SEAM_OVERLAP) } },
-          [box]
-        ),
-      ]
-    );
+    return pinnedShell(box);
   }
 
   ctx.AddSlot({
