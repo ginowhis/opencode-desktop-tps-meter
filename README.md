@@ -9,9 +9,30 @@ composer itself. It sits as a small protrusion on the composer's top-right
 edge, uses the composer's own surface and elevation, and expands into a clean
 detail panel when clicked. No chevron, no arrow, no separate status window.
 
-## Screenshot
+## Screenshots
 
-![TPS Meter expanded above the OpenCode Desktop composer](assets/screenshot.png)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/panel-open-idle.png" alt="Expanded TPS panel attached to the composer while idle" width="100%">
+      <br><sub><b>Panel open · idle</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/panel-open-streaming.png" alt="Expanded TPS panel while streaming, with the 30-second sparkline" width="100%">
+      <br><sub><b>Panel open · streaming</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/collapsed-idle.png" alt="Collapsed TPS tab attached to the composer while idle" width="100%">
+      <br><sub><b>Collapsed · idle</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/collapsed-streaming.png" alt="Collapsed TPS tab attached to the composer while streaming" width="100%">
+      <br><sub><b>Collapsed · streaming</b></sub>
+    </td>
+  </tr>
+</table>
 
 ## Features
 
@@ -107,8 +128,10 @@ To make the meter read as part of the composer:
   same `raised` elevation shadow;
 - the box is inset 10 pt from the composer's right edge so its bottom edge
   meets the straight part of the composer's top edge, not the rounded corner;
-- a negative bottom margin compensates for the slot wrapper's 8 pt bottom gap
-  and overlaps the seam by 1 pt;
+- the slot renders a zero-height row and pins the box out of flow over the
+  composer's top seam, so expanding or collapsing the meter never grows the
+  composer dock or lifts the timeline's bottom overlay (the built-in subagent
+  capsule) away from the composer;
 - the header itself is the toggle. There is no chevron or arrow; clicking the
   closed tab opens the panel, clicking the expanded header closes it.
 
@@ -159,7 +182,10 @@ opencode-desktop-tps-meter/
 │   └── meter.js        # pure rate/avg/chart/project math and formatters
 ├── meter.test.mjs      # node:test suite for the math
 ├── assets/
-│   └── screenshot.png
+│   ├── panel-open-idle.png
+│   ├── panel-open-streaming.png
+│   ├── collapsed-idle.png
+│   └── collapsed-streaming.png
 ├── README.md
 └── LICENSE
 ```
