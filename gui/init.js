@@ -17,6 +17,7 @@
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 const meterLib = require("./meter.js");
+const visibility = require("./visibility.js");
 
 const POLL_SECONDS = 0.5;
 const PROJECT_TTL_MS = 4000;
@@ -34,6 +35,9 @@ const SEAM_OVERLAP = 1;
 const HIDDEN_DRAG_HEIGHT = 200;
 const DRAG_THRESHOLD = 24;
 const DRAG_SLOP = 6;
+const DRAG_FADE_MIN = 0.35;
+const ENTER_TRANSITION = "fade slide-up:16 spring:0.2";
+const EXIT_TRANSITION = "fade slide-down:16 spring:0.2";
 // Strong ink: white on dark themes, near-black on light themes.
 const WHITE = "text-strong";
 const CLEAR = ui.hex("#00000000");
@@ -70,7 +74,11 @@ module.exports = plugin.defineWindow((ctx) => {
 
   let alive = true;
   let active = { sessionId: "", directory: "", draft: false };
-  let hidden = false;
+  let activeKey = "";
+  let manualHidden = false;
+  let autoHidden = false;
+  let seenActivity = false;
+  let lastTokenAt = 0;
   let drag = null;
   let suppressPressUntil = 0;
 
@@ -202,10 +210,76 @@ module.exports = plugin.defineWindow((ctx) => {
     });
   }
 
-  function signatureOf(v) {
+  function currentMessages() {
+    const sid = active.sessionId || "";
+    if (!sid || active.draft) return null;
+    try {
+      if (Sessions && typeof Sessions.Get === "function") {
+        const session = Sessions.Get(sid);
+        if (session && typeof session.messages === "number") return session.messages;
+      }
+    } catch {
+      // A missing session read behaves like unknown history until live tokens arrive.
+    }
+    return null;
+  }
+
+  function emptyChat(v, messages) {
+    return !visibility.chatHasContent({
+      hasSession: Boolean(active.sessionId),
+      draft: Boolean(active.draft),
+      messages,
+      sawActivity: seenActivity,
+      live: Boolean(v && v.live),
+    });
+  }
+
+  function noteActive(sid, dir, draft) {
+    const key = `${sid}\n${dir}\n${draft ? 1 : 0}`;
+    if (key === activeKey) return;
+    activeKey = key;
+    active = { sessionId: sid, directory: dir, draft };
+    seenActivity = false;
+    autoHidden = false;
+    lastTokenAt = Date.now();
+    drag = null;
+  }
+
+  function dragOffsetY() {
+    if (!drag || manualHidden || autoHidden) return 0;
+    return Math.max(0, Number(drag.y) || 0);
+  }
+
+  function dragOpacityFor(y) {
+    if (!(y > 0)) return 1;
+    const progress = Math.min(1, y / DRAG_THRESHOLD);
+    return 1 - progress * (1 - DRAG_FADE_MIN);
+  }
+
+  function evaluate(now, v) {
+    const messages = currentMessages();
+    const live = Boolean(v && v.live);
+    if (live || (typeof messages === "number" && messages > 0)) seenActivity = true;
+    const empty = emptyChat(v, messages);
+    const next = visibility.stepIdle(
+      { lastTokenAt, autoHidden },
+      { now, empty, live, manualHidden }
+    );
+    lastTokenAt = next.lastTokenAt;
+    autoHidden = next.autoHidden;
+    return {
+      empty,
+      live,
+      messages,
+      visible: !empty && !manualHidden && !autoHidden,
+    };
+  }
+
+  function signatureOf(v, state) {
     const chart = v && v.chart && Array.isArray(v.chart.values) ? v.chart.values.join(",") : "";
     const chartMax = v && v.chart ? v.chart.max : 0;
     const project = v && v.project ? `${v.project.count}:${v.project.total}:${v.project.value}` : v && v.projectPending ? "pending" : "";
+    const dragY = dragOffsetY();
     return [
       v && v.live ? 1 : 0,
       v ? v.rateText : "",
@@ -217,13 +291,21 @@ module.exports = plugin.defineWindow((ctx) => {
       active.sessionId,
       active.directory,
       open ? 1 : 0,
-      hidden ? 1 : 0,
+      state && state.empty ? 1 : 0,
+      state && state.visible ? 1 : 0,
+      manualHidden ? 1 : 0,
+      autoHidden ? 1 : 0,
+      dragY.toFixed(1),
+      dragOpacityFor(dragY).toFixed(2),
     ].join("|");
   }
 
   function refreshNow() {
     if (!alive) return;
-    const sig = signatureOf(buildSnapshot(Date.now()));
+    const now = Date.now();
+    const v = buildSnapshot(now);
+    const state = evaluate(now, v);
+    const sig = signatureOf(v, state);
     if (sig === lastSignature) return;
     lastSignature = sig;
     changed.Fire();
@@ -256,6 +338,13 @@ module.exports = plugin.defineWindow((ctx) => {
       const next = meterLib.applyUsageUpdate(sessionRows, event.data);
       if (next !== sessionRows) sessionRows = next;
     }
+    if (
+      (autoHidden || !seenActivity) &&
+      event.data &&
+      event.data.sessionID === active.sessionId
+    ) {
+      refreshNow();
+    }
   }
 
   try {
@@ -276,6 +365,18 @@ module.exports = plugin.defineWindow((ctx) => {
   } catch {
     // Reconnect notifications are optional.
   }
+  try {
+    if (Sessions && Sessions.Changed && typeof Sessions.Changed.Connect === "function") {
+      Sessions.Changed.Connect((session) => {
+        if (!alive || !session || session.id !== active.sessionId) return;
+        if (!seenActivity && typeof session.messages === "number" && session.messages > 0) {
+          refreshNow();
+        }
+      });
+    }
+  } catch {
+    // Session change notifications are optional; the timer still refreshes.
+  }
 
   function persistOpen(value) {
     try {
@@ -286,7 +387,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function toggleOpen() {
-    if (hidden || Date.now() < suppressPressUntil) return;
+    if (manualHidden || autoHidden || Date.now() < suppressPressUntil) return;
     open = !open;
     persistOpen(open);
     lastSignature = "";
@@ -294,16 +395,17 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function hideMeter() {
-    if (hidden) return;
-    hidden = true;
+    if (manualHidden) return;
+    manualHidden = true;
     drag = null;
     lastSignature = "";
     refreshNow();
   }
 
   function showPanel() {
-    if (!hidden) return;
-    hidden = false;
+    manualHidden = false;
+    autoHidden = false;
+    lastTokenAt = Date.now();
     drag = null;
     lastSignature = "";
     refreshNow();
@@ -317,26 +419,32 @@ module.exports = plugin.defineWindow((ctx) => {
       return;
     }
     if (phase === "up") {
-      if (drag && (Math.abs(drag.x) > DRAG_SLOP || Math.abs(drag.y) > DRAG_SLOP)) {
-        suppressPressUntil = Date.now() + 300;
-      }
+      const moved = drag && (Math.abs(drag.x) > DRAG_SLOP || Math.abs(drag.y) > DRAG_SLOP);
+      if (moved) suppressPressUntil = Date.now() + 300;
+      const hadOffset = dragOffsetY() > 0;
       drag = null;
+      if (hadOffset) refreshNow();
       return;
     }
     if (phase !== "move") return;
     if (!drag) drag = { x: 0, y: 0, fired: false };
-    drag.x += Number(event.dx) || 0;
-    drag.y += Number(event.dy) || 0;
+    drag.x = Number(event.dx) || 0;
+    drag.y = Number(event.dy) || 0;
     if (Math.abs(drag.x) > DRAG_SLOP || Math.abs(drag.y) > DRAG_SLOP) {
       suppressPressUntil = Date.now() + 300;
     }
     if (drag.fired) return;
-    if (!hidden && drag.y >= DRAG_THRESHOLD) {
-      drag.fired = true;
-      hideMeter();
+    const inHidden = manualHidden || autoHidden;
+    if (!inHidden) {
+      if (drag.y >= DRAG_THRESHOLD) {
+        drag.fired = true;
+        hideMeter();
+        return;
+      }
+      refreshNow();
       return;
     }
-    if (hidden && drag.y <= -DRAG_THRESHOLD) {
+    if (drag.y <= -DRAG_THRESHOLD) {
       drag.fired = true;
       showPanel();
     }
@@ -353,7 +461,7 @@ module.exports = plugin.defineWindow((ctx) => {
         corners: [RADIUS, RADIUS, 0, 0],
         hover: "surface-hover",
         hoverTransition: 0.12,
-        cursor: "pointer",
+        cursor: drag ? "grabbing" : "pointer",
         focusable: true,
         role: "button",
         label: `Token speed ${v.rateText} tokens per second. ${expanded ? "Hide" : "Show"} details.`,
@@ -445,8 +553,15 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function renderMeter(view) {
-    if (hidden) {
-      // Invisible drag surface at the same spot: drag up to bring the panel back.
+    const v = buildSnapshot(Date.now());
+    const messages = currentMessages();
+    const empty = emptyChat(v, messages);
+    if (empty) {
+      // Empty chats and drafts keep the slot silent, with no hit area over the composer.
+      return pinnedShell(ui.box({ key: "tps-empty-area", w: 0, h: 0, fill: CLEAR }, []));
+    }
+    if (manualHidden || autoHidden) {
+      // Invisible drag surface at the same spot: drag up to bring the meter back.
       return pinnedShell(
         ui.box(
           {
@@ -456,17 +571,19 @@ module.exports = plugin.defineWindow((ctx) => {
             fill: CLEAR,
             cursor: "grab",
             role: "button",
-            label: "TPS Meter is hidden. Drag up to show.",
+            label: manualHidden
+              ? "TPS Meter is hidden. Drag up to show."
+              : "TPS Meter is idle. Drag up to show.",
             onDrag: (event) => handleDrag(event),
           },
           []
         )
       );
     }
-    const v = buildSnapshot(Date.now());
     const dark = Boolean(view && view.dark);
     const expanded = open;
     const fill = dark ? "surface-1" : "bg-base";
+    const dragY = dragOffsetY();
     const children = [renderHeader(v, expanded)];
     if (expanded) {
       children.push(divider("sep-head"));
@@ -480,6 +597,10 @@ module.exports = plugin.defineWindow((ctx) => {
         shadow: "raised",
         w: expanded ? OPEN_WIDTH : undefined,
         layout: true,
+        enter: ENTER_TRANSITION,
+        exit: EXIT_TRANSITION,
+        opacity: dragY > 0 ? Number(dragOpacityFor(dragY).toFixed(2)) : undefined,
+        offset: dragY > 0 ? { x: 0, y: Math.round(dragY * 10) / 10 } : undefined,
         onDrag: (event) => handleDrag(event),
       },
       children
@@ -508,9 +629,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const sid = props && typeof props.sessionId === "string" ? props.sessionId : "";
       const dir = props && typeof props.directory === "string" ? props.directory : "";
       const draft = Boolean(props && props.draft);
-      if (active.sessionId !== sid || active.directory !== dir || active.draft !== draft) {
-        active = { sessionId: sid, directory: dir, draft };
-      }
+      noteActive(sid, dir, draft);
       const version = `${changed.Version()}|${sid}|${dir}|${open ? 1 : 0}|${view && view.dark ? 1 : 0}`;
       return view.Memo("tps-meter-slot", version, () => renderMeter(view));
     },

@@ -48,10 +48,16 @@ detail panel when clicked. No chevron, no arrow, no separate status window.
   native binaries, no capabilities requested.
 - **Click to toggle** — clicking the compact tab expands the detail panel;
   clicking the header collapses it.
-- **Drag to hide / restore** — drag the protrusion downward to close and hide
-  the meter completely. An invisible drag area stays in the same spot; drag it
-  upward to bring the meter back in the same compact or expanded state it had
-  before hiding.
+- **Drag to hide / restore** — drag the protrusion downward: the box follows
+  the pointer and fades as it moves, then hides completely with a short
+  slide+fade. An invisible drag area stays in the same spot; drag it upward to
+  bring the meter back in the same compact or expanded state it had before
+  hiding.
+- **Empty chats stay clean** — no meter in a draft or a session with no
+  messages. It slides in with the first message or token.
+- **Idle auto-hide** — after 30 seconds at 0 tok/s with no live tokens, the
+  meter slides away and returns with the same slide+fade when tokens resume.
+  Manual drag-hide always wins and only dragging upward restores it.
 - **Neutral accents** — the rate, chart line and project total use the theme's
   strong text color (white in the dark theme) instead of blue.
 - **Saved state** — expanded/collapsed state is stored per app in the plugin's
@@ -112,10 +118,15 @@ detail panel when clicked. No chevron, no arrow, no separate status window.
   edge.
 - **Click the tab** — it expands upward into the detail panel. Click the header
   again to collapse it.
-- **Drag the tab or panel down** — closes and hides the meter completely (no
-  text, box or shadow remains). The empty area at the same spot is an invisible
-  drag target; drag it upward to restore the meter in the same compact or
-  expanded state it had before hiding.
+- **Drag the tab or panel down** — the box follows the pointer and fades, then
+  closes and hides completely (no text, box or shadow remains). The empty area
+  at the same spot is an invisible drag target; drag it upward to restore the
+  meter in the same compact or expanded state it had before hiding.
+- **Empty chat** — the meter stays hidden until the chat has a message or live
+  tokens; drafting text does not show it.
+- **30 seconds idle** — after 30 seconds at 0 tok/s the meter slides away; the
+  next live token brings it back with the same slide+fade and the previous
+  compact/expanded state. Manual hide is not undone by tokens.
 - **Expanded panel rows**
   - `avg 1m` — average output token rate over the last 60 seconds.
   - `last 30s` — one-second token history rendered as a sparkline, plus its peak.
